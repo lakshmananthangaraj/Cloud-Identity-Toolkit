@@ -787,6 +787,9 @@ Function Get-StaleAppRecord {
     elseif ($owner) { $publisher = 'External' }
     else { $publisher = 'Could not be confirmed' }
 
+    $notesProp = $ServicePrincipal.PSObject.Properties['notes']
+    $notes = if ($notesProp -and $notesProp.Value) { ([string]$notesProp.Value).Trim() } else { '' }
+
     $fmt = 'yyyy-MM-dd HH:mm:ss'
     return [PSCustomObject]@{
         'ObjectId'                  = $ServicePrincipal.id
@@ -796,6 +799,7 @@ Function Get-StaleAppRecord {
         'ManagedIdentityKind'       = $cat.Kind
         'ServicePrincipalType'      = $ServicePrincipal.servicePrincipalType
         'Publisher'                 = $publisher
+        'Notes'                     = $notes
         'AccountEnabled'            = $ServicePrincipal.accountEnabled
         'CreatedUtc'                = if ($created) { $created.ToString($fmt) } else { '' }
         'Status'                    = $status
@@ -1464,7 +1468,7 @@ select option{background:var(--surface2)}
   <div class="toolbar">
     <div class="search-wrap">
       <span class="icon">🔎</span>
-      <input type="text" id="tableSearch" placeholder="Search name, app ID, type… (press / to focus)" oninput="filterTable()"/>
+      <input type="text" id="tableSearch" placeholder="Search name, app ID, type, notes… (press / to focus)" oninput="filterTable()"/>
     </div>
     <select id="statusFilter" onchange="filterTable()">
       <option value="">All Statuses</option>
@@ -1730,7 +1734,7 @@ function filterTable(){
   const st=$id('statusFilter').value, ty=$id('typeFilter').value, en=$id('enabledFilter').value;
   filtered=APPS.map((a,i)=>i).filter(i=>{
     const a=APPS[i];
-    return (!q||[a.DisplayName,a.AppId,a.AppType,a.Publisher].join(' ').toLowerCase().includes(q))
+    return (!q||[a.DisplayName,a.AppId,a.AppType,a.Publisher,a.Notes].join(' ').toLowerCase().includes(q))
       && (!st||(st==='allstale'?a.IsStale:a.Status===st))
       && (!ty||a.AppType===ty)
       && (!en||String(a.AccountEnabled)===en);
@@ -1932,6 +1936,7 @@ function renderDetail(){
       ['Logs check',a.LogsCheck]])}</div>
     <div class="detail-section"><div class="detail-section-title">Properties</div>${rows([
       ['Created',a.CreatedUtc||'Could not be confirmed'],
+      ['Notes',a.Notes||'Not set'],
       ['Principal type',a.ServicePrincipalType||'Could not be confirmed'],
       ['Identity kind',a.ManagedIdentityKind||'Not applicable'],
       ['Activity source',a.LastSignInSource||'None'],
@@ -2173,7 +2178,7 @@ Function Get-StaleEntraApplications {
     $stage++
     Write-StageHeader -StageNumber $stage -StageTitle "Discovering Applications" -Description "Fetching service principals from Entra ID using Microsoft Graph API"
 
-    $spSelect = 'id,appId,displayName,servicePrincipalType,accountEnabled,appOwnerOrganizationId,createdDateTime,tags,alternativeNames,preferredSingleSignOnMode,applicationTemplateId'
+    $spSelect = 'id,appId,displayName,servicePrincipalType,accountEnabled,appOwnerOrganizationId,createdDateTime,tags,alternativeNames,preferredSingleSignOnMode,applicationTemplateId,notes'
     $spUri = 'https://graph.microsoft.com/beta/servicePrincipals?$top=999&$select=' + $spSelect
 
     Write-Host "  " -NoNewline
