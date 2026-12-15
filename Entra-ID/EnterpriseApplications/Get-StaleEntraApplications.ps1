@@ -3,7 +3,7 @@
 Author          : Lakshmanan Thangaraj
 Version         : 1.4
 Created-On      : 13 December 2026
-Modified-On     : 13 December 2026
+Modified-On     : 15 December 2026
 
 .SYNOPSIS
     Finds stale applications in Entra ID (no sign-in activity for N days),
@@ -285,9 +285,9 @@ Modified-On     : 13 December 2026
         - Microsoft first-party apps are identified by their publisher tenant
             (appOwnerOrganizationId) being one of the two known Microsoft tenants
             listed in the script.
-        - In parallel mode, token renewal is not supported because each thread
-            uses a copy of the initial token. For very long runs, use sequential
-            mode (-DisableParallel) with client credentials.
+        - In parallel mode, the token is renewed between batches of 100 apps
+            (client credentials only). With -AccessToken (direct token) there is
+            no renewal, so the token must outlive the whole run.
         - The HTML report embeds every evaluated application, so the file grows with
             the tenant size. Fonts load from Google Fonts and fall back to system
             fonts when offline.
@@ -2100,7 +2100,7 @@ Function Get-StaleEntraApplications {
     Try {
         if ($PSCmdlet.ParameterSetName -eq 'ClientCredentials') {
             Write-Host "  ⏳ Requesting access token via client credentials..." -ForegroundColor Yellow
-            $effectiveToken = Connect-EntraID -ClientId $ClientId -ClientSecret $ClientSecret -TenantId $TenantId
+            $effectiveToken = Connect-EntraID -ClientId $ClientId -ClientSecret $ClientSecret -TenantId $TenantId -RefreshInterval 20
             if (-not $effectiveToken) {
                 Write-Error "Failed to obtain access token. Please check your credentials."
                 return
@@ -2384,21 +2384,26 @@ return [PSCustomObject]$result
 
         if ($appIds.Count -gt 0) {
             if ($useParallelDetail) {
-                if ($usingClientCredentials) {
-                    RenewTokenIfNeeded
-                    $effectiveToken = $global:accessToken
-                }
-                # PowerShell 7+ only
-                $appIds | ForEach-Object -Parallel {
-                    $worker = [scriptblock]::Create($using:detailScriptText)
-                    & $worker $_ $using:effectiveToken $using:cutoffIso
-                } -ThrottleLimit $ThrottleLimit | ForEach-Object {
-                    $processed++
-                    $detailMap["$($_.AppId)".ToLowerInvariant()] = $_
-                    if ($processed % 10 -eq 0 -or $processed -eq $appIds.Count) {
-                        Write-ProgressBar -Current $processed -Total $appIds.Count -CurrentItem "Checking sign-in logs..."
+                $batchSize = 100                                          # NEW: work in chunks of 100 apps
+                for ($offset = 0; $offset -lt $appIds.Count; $offset += $batchSize) {   # NEW: loop over the chunks
+                    if ($usingClientCredentials) {                        # MOVED inside the loop
+                        RenewTokenIfNeeded                                #   = fresh pass before EVERY chunk
+                        $effectiveToken = $global:accessToken
                     }
-                }
+                    $last  = [math]::Min($offset + $batchSize, $appIds.Count) - 1   # NEW: last item of this chunk
+                    $batch = $appIds[$offset..$last]                                # NEW: pick this chunk's apps
+
+                    $batch | ForEach-Object -Parallel {                   # CHANGED: was $appIds, now $batch
+                        $worker = [scriptblock]::Create($using:detailScriptText)
+                        & $worker $_ $using:effectiveToken $using:cutoffIso
+                    } -ThrottleLimit $ThrottleLimit | ForEach-Object {
+                        $processed++
+                        $detailMap["$($_.AppId)".ToLowerInvariant()] = $_
+                        if ($processed % 10 -eq 0 -or $processed -eq $appIds.Count) {
+                            Write-ProgressBar -Current $processed -Total $appIds.Count -CurrentItem "Checking sign-in logs..."
+                        }
+                    }
+                }                                                         # NEW: closes the chunk loop
             }
             else {
                 $worker = [scriptblock]::Create($detailScriptText)
